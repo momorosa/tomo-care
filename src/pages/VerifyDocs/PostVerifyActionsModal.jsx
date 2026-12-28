@@ -1,3 +1,4 @@
+import ReminderCompletionActions from "./ReminderCompletionActions.jsx"
 import Modal from "../../components/Modal.jsx"
 import { useState } from "react"
 import { getSavedOnlyCalendarButton } from "./postVerifyCalendarRecovery.js"
@@ -238,14 +239,22 @@ function OpenPostVerifyActionsModal({
                 </div>
 
                 <div className="tomo-modal__actions mt-6 flex justify-end">
-                    <button
-                        type="button"
-                        className="tomo-btn tomo-btn-secondary disabled:cursor-not-allowed disabled:opacity-50"
-                        onClick={onClose}
-                        disabled={actionInFlight}
-                    >
-                        {hasCompletedAction ? "Done" : "Not now"}
-                    </button>
+                    {actionStatus.lastReminderId ? (
+                        <ReminderCompletionActions
+                            reminderId={actionStatus.lastReminderId}
+                            busy={actionInFlight}
+                            onStay={onClose}
+                        />
+                    ) : (
+                        <button
+                            type="button"
+                            className="tomo-btn tomo-btn-secondary disabled:cursor-not-allowed disabled:opacity-50"
+                            onClick={onClose}
+                            disabled={actionInFlight}
+                        >
+                            {hasCompletedAction ? "Done" : "Not now"}
+                        </button>
+                    )}
                 </div>
             </div>
         </Modal>

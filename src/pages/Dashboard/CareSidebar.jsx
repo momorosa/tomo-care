@@ -357,13 +357,19 @@ function ReminderContext({
     onSyncCalendar,
 }) {
     const reminderRefs = useRef(new Map())
+    const lastFocused = useRef(null)
 
     useEffect(() => {
-        if (!focusedReminderId) return
+        if (!focusedReminderId) {
+            lastFocused.current = null
+            return
+        }
+        if (lastFocused.current === focusedReminderId) return
 
         const reminderElement = reminderRefs.current.get(focusedReminderId)
         if (!reminderElement) return
 
+        lastFocused.current = focusedReminderId
         reminderElement.open = true
         reminderElement.scrollIntoView({ block: "nearest" })
         reminderElement.focus({ preventScroll: true })
@@ -388,6 +394,12 @@ function ReminderContext({
 
             {loading && <p className="mt-5 text-sm text-tomo-text">Loading reminders…</p>}
             {error && <ContextError>{error}</ContextError>}
+            {!loading && !error && focusedReminderId && reminders.length > 0 &&
+                !reminders.some(item => item.id === focusedReminderId) && (
+                    <p role="status" className="mt-4 text-sm text-tomo-text">
+                        That reminder is no longer in the active list.
+                    </p>
+                )}
             {!loading && !error && reminders.length === 0 && (
                 <p className="mt-5 text-sm leading-6 text-tomo-text">
                     No active reminders right now.
@@ -416,7 +428,8 @@ function ReminderContext({
                                 }
                             }}
                             tabIndex={-1}
-                            className={`tomo-compact-reminder tomo-compact-reminder--${meta.kind} group`}
+                            aria-label={`${meta.title} · ${meta.dateLabel}`}
+                            className={`tomo-compact-reminder tomo-compact-reminder--${meta.kind} group scroll-m-3 focus:ring-2 focus:ring-tomo-accent focus:bg-tomo-accent/10`}
                         >
                             <summary className="list-none cursor-pointer">
                                 <div className="tomo-compact-reminder__summary">

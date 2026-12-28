@@ -20,6 +20,19 @@ const isNumberLike = (v) => {
     return false
 }
 
+// Only normalize edited values. Preserve untouched amounts, currency and metadata.
+export function prepareCorrection(draft, original) {
+    const next = { ...draft }
+    if (draft.summary !== original?.summary && typeof draft.summary === "string") {
+        next.summary = draft.summary.trim() || null
+    }
+    const paid = draft.totals?.paid
+    if (paid !== original?.totals?.paid && typeof paid === "string") {
+        next.totals = { ...draft.totals, paid: paid.trim() ? Number(paid) : null }
+    }
+    return next
+}
+
 export function validateExtracted(ex) {
     const errs = {}
 
@@ -30,6 +43,17 @@ export function validateExtracted(ex) {
 
     if (ex?.source_org != null && typeof ex.source_org !== "string") {
         errs["source_org"] = "Clinic must be text."
+    }
+
+    if (ex?.summary != null && typeof ex.summary !== "string") {
+        errs.summary = "Enter the summary as text."
+    }
+
+    const paid = ex?.totals?.paid
+    if (paid != null && String(paid).trim() &&
+        (!/^-?(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(String(paid).trim()) ||
+            !isNumberLike(paid))) {
+        errs["totals.paid"] = "Enter an amount like 42.50 or leave it blank."
     }
 
     if (ex?.doc_date && !isIsoDate(ex.doc_date)) {

@@ -11,6 +11,8 @@ import { PET_ID, EMPTY_COUNTS } from "./constants.js"
 import { looksLikeLibrela } from "./utils.js"
 import { useToast } from "./hooks/useToast.js"
 import { useTriage } from "./hooks/useTriage.js"
+import { invoiceIssue, recoverInvoice } from "../../../shared/invoiceRecovery.js"
+import { prepareCorrection } from "./validation.js"
 import { useDraftEditor } from "./hooks/useDraftEditor.js"
 import { usePostVerifyActions } from "./hooks/usePostVerifyActions.js"
 import { getPostVerifyRecommendations } from "./recommendations.js"
@@ -37,6 +39,7 @@ export default function VerifyDocs() {
     const [tab, setTab] = useState("fields")
     const [loading, setLoading] = useState(false)
     const [approving, setApproving] = useState(false)
+    const [saving, setSaving] = useState(false)
     const [error, setError] = useState("")
 
     const selectedDoc = useMemo(
@@ -200,7 +203,7 @@ export default function VerifyDocs() {
         assessment = triage.triageResult,
         acceptedPaths = triage.acceptedPaths,
     } = {}) {
-        if (!selectedId || isVerified) return
+        if (!canApprove || approving) return
 
         setApproving(true)
         setError("")
@@ -244,16 +247,25 @@ export default function VerifyDocs() {
     }
 
     async function saveAndRecheck() {
-        if (!selectedId || !draft.draftExtracted || isVerified) return
+        if (!selectedId || !draft.draftExtracted || isVerified || saving || triage.triageLoading) return
 
         setError("")
 
         if (Object.keys(draft.validate()).length) return
+        setSaving(true)
 
         try {
             const previousAssessment = triage.triageResult
             const previousAcceptedPaths = new Set(triage.acceptedPaths)
-            await api.patchExtracted(selectedId, draft.draftExtracted)
+            const corrected = prepareCorrection(draft.draftExtracted, detail?.text_extracted)
+            await api.patchExtracted(selectedId, corrected)
+            // The previous review is stale even if the next comparison fails.
+            setTriageResult(null)
+            triage.setAcceptedPaths(new Set())
+            setDetail((prev) => prev && ({
+                ...prev, text_extracted: corrected, triage_result: null, status: "needs_review",
+            }))
+            draft.reset()
 
             const assessment = await triage.runTriage(selectedId, {
                 force: true,
@@ -270,17 +282,7 @@ export default function VerifyDocs() {
                 isVerified: false,
             })
 
-            setDetail((prev) =>
-                prev
-                    ? {
-                          ...prev,
-                          text_extracted: draft.draftExtracted,
-                          triage_result: assessment,
-                          status: "needs_review",
-                      }
-                    : prev
-            )
-            draft.reset()
+            setDetail((prev) => prev && ({ ...prev, triage_result: assessment }))
 
             showToast(
                 nextReviewState.blocksApprove
@@ -290,7 +292,9 @@ export default function VerifyDocs() {
                     : "Correction saved and rechecked · ready to verify"
             )
         } catch (e) {
-            if (!e.reason) setError(e.message)
+            setError(e.message)
+        } finally {
+            setSaving(false)
         }
     }
 
@@ -339,9 +343,14 @@ export default function VerifyDocs() {
     const extracted = detail?.text_extracted || {}
     const rawText = detail?.raw_text || ""
 
+    const sourceInvoice = useMemo(() => isVerified ? null : recoverInvoice(rawText), [isVerified, rawText])
+    const invoiceProblem = invoiceIssue(sourceInvoice, draft.editMode ? draft.draftExtracted : extracted)
     const canApprove =
         !!selectedId &&
         !isVerified &&
+        !draft.editMode &&
+        !saving &&
+        !invoiceProblem &&
         !triage.triageLoading &&
         triage.hasCurrentAssessment &&
         !triage.triageBlocksApprove
@@ -367,7 +376,7 @@ export default function VerifyDocs() {
                     canApprove={canApprove}
                     onApprove={approveDoc}
                     isVerified={isVerified}
-                    unreviewedCount={triage.unreviewedCount}
+                    unreviewedCount={draft.editMode ? 0 : triage.unreviewedCount}
                     flaggedTotal={flaggedTotal}
                     flaggedResolved={flaggedResolved}
                     triageLoading={triage.triageLoading}
@@ -445,6 +454,7 @@ export default function VerifyDocs() {
                     />
 
                     <WorkingPanel
+                        repairDocument={runtime.mode === "real" && detail?.id === selectedId && selectedId === docId ? detail : null}
                         tab={tab}
                         setTab={setTab}
                         extracted={extracted}
@@ -463,10 +473,15 @@ export default function VerifyDocs() {
                         dirty={draft.dirty}
                         validationErrors={draft.validationErrors}
                         onStartEdit={draft.startEdit}
-                        onCancelEdit={draft.cancelEdit}
-                        onSaveAndRecheck={saveAndRecheck}
+                        onCancelEdit={saving ? null : draft.cancelEdit}
+                        onSaveAndRecheck={saving ? null : saveAndRecheck}
                         onUpdateInvoiceId={draft.onUpdateInvoiceId}
                         onUpdateSourceOrg={draft.onUpdateSourceOrg}
+                        sourceInvoice={sourceInvoice}
+                        invoiceProblem={invoiceProblem}
+                        onRecoverInvoice={draft.onRecoverInvoice}
+                        onUpdateSummary={draft.onUpdateSummary}
+                        onUpdatePaid={draft.onUpdatePaid}
                         onUpdateDocDate={draft.onUpdateDocDate}
                         onUpdateWeightMeasurement={
                             draft.onUpdateWeightMeasurement

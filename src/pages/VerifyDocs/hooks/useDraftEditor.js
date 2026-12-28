@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react"
+import { addInvoiceToDraft } from "../../../../shared/invoiceRecovery.js"
 import { validateExtracted } from "../validation.js"
 
 // Owns the editable draft of a document's extracted fields: the working copy,
@@ -79,6 +80,27 @@ export function useDraftEditor(detail, isVerified) {
 
     function onUpdateSourceOrg(value) {
         setDraftExtracted((prev) => ({ ...(prev || {}), source_org: value }))
+        markDirty()
+    }
+
+    function onRecoverInvoice(source) {
+        if (isVerified || !editMode) return
+        const next = addInvoiceToDraft(draftExtracted, source)
+        if (next === draftExtracted) return
+        setDraftExtracted(next)
+        markDirty()
+    }
+
+    function onUpdateSummary(value) {
+        setDraftExtracted((prev) => ({ ...prev, summary: value || null }))
+        markDirty()
+    }
+
+    function onUpdatePaid(value) {
+        setDraftExtracted((prev) => ({
+            ...prev,
+            totals: { ...prev?.totals, paid: value || null },
+        }))
         markDirty()
     }
 
@@ -184,6 +206,9 @@ export function useDraftEditor(detail, isVerified) {
         setDirty,
         onUpdateInvoiceId,
         onUpdateSourceOrg,
+        onRecoverInvoice,
+        onUpdateSummary,
+        onUpdatePaid,
         onUpdateDocDate,
         onUpdateWeightMeasurement,
         onUpdateVaccineEvidence,

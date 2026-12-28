@@ -1,3 +1,4 @@
+import VerifiedInvoiceRepair from "./VerifiedInvoiceRepair.jsx"
 import { useEffect, useId, useMemo, useRef } from "react"
 import { formatDisplayDate } from "../../lib/displayDate.js"
 import { formatDisplayMoney } from "./formatDisplayMoney.js"
@@ -35,6 +36,7 @@ const STATE_LABELS = {
     changed_from_pattern: "Changed",
     conflict_or_uncertainty: "Needs correction",
     not_captured: "Not captured",
+    optional_absent: "Not in source",
     manual_review: "Manual review",
     historical_review: "Historical review",
     accepted: "Accepted",
@@ -86,6 +88,7 @@ function isContextField(field) {
     return (
         field?.outcome === "consistent_pattern" ||
         field?.outcome === "new_or_limited_history" ||
+        field?.outcome === "optional_absent" ||
         field?.state === "auto-confirmed"
     )
 }
@@ -99,6 +102,9 @@ function displayReviewValue(value) {
     }
     if (value.value != null && value.unit) {
         return `${value.value} ${value.unit}`
+    }
+    if (value.source_item_count != null && value.source_paid_total != null) {
+        return `${value.source_item_count} items · $${value.source_paid_total.toFixed(2)} paid`
     }
     if (value.calculated_line_total != null) {
         return `Calculated $${Number(value.calculated_line_total).toFixed(2)}${
@@ -219,6 +225,12 @@ export default function WorkingPanel({
     onSaveAndRecheck = null,
     onUpdateInvoiceId = null,
     onUpdateSourceOrg = null,
+    sourceInvoice = null,
+    invoiceProblem = null,
+    onRecoverInvoice = null,
+    repairDocument = null,
+    onUpdateSummary = null,
+    onUpdatePaid = null,
     onUpdateDocDate = null,
     onUpdateWeightMeasurement = null,
     onUpdateVaccineEvidence = null,
@@ -259,8 +271,10 @@ export default function WorkingPanel({
         if (!hasTriage) return 0
         if (isVerified) return 0
 
-        return triageResult.fields.filter(isAttentionField).length
-    }, [triageResult, hasTriage, isVerified])
+        return triageResult.fields.filter(
+            (field) => isAttentionField(field) && !acceptedPaths.has(field.path)
+        ).length
+    }, [triageResult, hasTriage, isVerified, acceptedPaths])
 
     const rawFlaggedCount = useMemo(() => {
         if (!hasTriage) return 0
@@ -288,6 +302,12 @@ export default function WorkingPanel({
         hasCandidateData: Object.keys(data).length > 0,
         recovery,
     })
+
+    useEffect(() => {
+        if (!editMode || !editTargetPath || (editTargetPath === "checks.invoice_arithmetic" && sourceInvoice)) {
+            reviewBodyRef.current?.scrollTo({ top: 0 })
+        }
+    }, [editMode, editTargetPath, sourceInvoice])
 
     function continueManualReview() {
         setTab("fields")
@@ -355,7 +375,7 @@ export default function WorkingPanel({
                             {flaggedCount > 0
                                 ? `${flaggedCount} item${
                                       flaggedCount > 1 ? "s" : ""
-                                  } need attention · ${confirmedCount} grouped`
+                                  } ${flaggedCount === 1 ? "needs" : "need"} attention · ${confirmedCount} grouped`
                                 : `${confirmedCount} review items grouped`}
                         </p>
                     </div>
@@ -451,7 +471,9 @@ export default function WorkingPanel({
                                 <p className="text-[11px] text-tomo-text">
                                     {isLegacyReview
                                         ? "Verified record · historical review used legacy rules"
-                                        : "Verified record · read-only audit view"}
+                                        : repairDocument?.action_recommendations?.invoiceRepair
+                                          ? "Verified record · original review preserved"
+                                          : "Verified record · read-only audit view"}
                                 </p>
                             </div>
                         ) : !editMode ? (
@@ -494,22 +516,26 @@ export default function WorkingPanel({
                                         onClick={onCancelEdit || undefined}
                                         disabled={!onCancelEdit}
                                     >
-                                        Cancel
+                                        {dirty ? "Cancel" : "Back to review"}
                                     </button>
 
                                     <button
                                         className="tomo-btn tomo-btn-primary w-full disabled:opacity-50"
                                         onClick={onSaveAndRecheck || undefined}
-                                        disabled={!onSaveAndRecheck || !dirty}
+                                        disabled={!onSaveAndRecheck || !dirty || triageLoading}
                                     >
                                         Save correction &amp; recheck
                                     </button>
                                 </div>
 
                                 <p className="mt-2 text-[11px] text-tomo-text">
-                                    Editing candidate truth · saving will recheck,
+                                    Editing draft · saving will recheck,
                                     not verify
-                                    {dirty ? " · unsaved changes" : ""}
+                                    {dirty ? " · unsaved changes" : invoiceProblem
+                                        ? ". Compare the charges below."
+                                        : editTargetPath
+                                        ? ". If the field is correct, go back and choose Keep as shown."
+                                        : ". Change a field to enable saving."}
                                 </p>
                             </>
                         )}
@@ -529,6 +555,14 @@ export default function WorkingPanel({
                 className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4"
                 onWheel={stopWheelIfScrollable}
             >
+                {tab === "fields" && isVerified && repairDocument?.action_recommendations?.invoiceRepair && (
+                    <VerifiedInvoiceRepair
+                        key={repairDocument.id}
+                        docId={repairDocument.id}
+                        card={repairDocument.action_recommendations.invoiceRepair}
+                        extracted={data}
+                    />
+                )}
                 {tab === "fields" && (
                     <FieldsView
                         data={data}
@@ -545,6 +579,11 @@ export default function WorkingPanel({
                         validationErrors={validationErrors}
                         onUpdateInvoiceId={onUpdateInvoiceId}
                         onUpdateSourceOrg={onUpdateSourceOrg}
+                        sourceInvoice={sourceInvoice}
+                        invoiceProblem={invoiceProblem}
+                        onRecoverInvoice={onRecoverInvoice}
+                        onUpdateSummary={onUpdateSummary}
+                        onUpdatePaid={onUpdatePaid}
                         onUpdateDocDate={onUpdateDocDate}
                         onUpdateWeightMeasurement={onUpdateWeightMeasurement}
                         onUpdateVaccineEvidence={onUpdateVaccineEvidence}
@@ -594,6 +633,11 @@ function FieldsView({
     validationErrors,
     onUpdateInvoiceId,
     onUpdateSourceOrg,
+    sourceInvoice,
+    invoiceProblem,
+    onRecoverInvoice,
+    onUpdateSummary,
+    onUpdatePaid,
     onUpdateDocDate,
     onUpdateWeightMeasurement,
     onUpdateVaccineEvidence,
@@ -616,7 +660,17 @@ function FieldsView({
                     acceptedPaths={acceptedPaths}
                     onAcceptField={onAcceptField}
                 />
+                {invoiceProblem && (
+                    <div className="tomo-review-card border-tomo-accent" role="status">
+                        <p className="text-sm text-tomo-text-h">{invoiceProblem}</p>
+                        <button type="button" className="tomo-btn tomo-btn-secondary mt-3 w-full"
+                            onClick={() => onCorrectField?.("checks.invoice_arithmetic")}>
+                            Review invoice items
+                        </button>
+                    </div>
+                )}
                 <FlaggedFieldsSection
+                    invoiceProblem={invoiceProblem}
                     data={data}
                     triageMap={triageMap}
                     acceptedPaths={acceptedPaths}
@@ -641,7 +695,44 @@ function FieldsView({
 
     return (
         <div className="space-y-5 pb-6">
-            {editMode && editTargetPath && (
+            {editMode && invoiceProblem && (
+                <section className="tomo-review-card border-tomo-accent space-y-3" aria-label="Invoice comparison">
+                    <p className="text-sm text-tomo-text-h">{invoiceProblem}</p>
+                    {sourceInvoice && (
+                        <>
+                            <ul className="space-y-2 text-xs text-tomo-text">
+                                {sourceInvoice.items.map((item, i) => (
+                                    <li key={i} className="flex justify-between gap-3">
+                                        <span>{item.label}</span>
+                                        <span className="tabular-nums">{item.amount.toFixed(2)}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                            <p className="text-sm text-tomo-text-h">
+                                Paid · {formatDisplayMoney(sourceInvoice.paid, "USD")}
+                            </p>
+                            {data?.cost_items?.length > 0 && (
+                                <p className="text-xs text-tomo-text">
+                                    Edit the existing cost items below. Tomo won’t overwrite them.
+                                </p>
+                            )}
+                            {!data?.cost_items?.length && (!data?.totals?.currency || data.totals.currency === "USD") && (
+                                <>
+                                    <button type="button" className="tomo-btn tomo-btn-primary w-full"
+                                        onClick={() => onRecoverInvoice?.(sourceInvoice)}>
+                                        Add {sourceInvoice.items.length} items to draft
+                                    </button>
+                                    <p className="text-xs text-tomo-text">
+                                        This sets Paid total from Payments. You can edit the suggested categories and amounts before saving.
+                                    </p>
+                                </>
+                            )}
+                        </>
+                    )}
+                </section>
+            )}
+
+            {editMode && editTargetPath && !(editTargetPath === "checks.invoice_arithmetic" && sourceInvoice) && (
                 <section
                     className="rounded-lg border border-tomo-accent/50 bg-tomo-accent/10 px-3 py-3"
                     aria-live="polite"
@@ -661,6 +752,13 @@ function FieldsView({
                 <LegacyReviewSection data={data} triageMap={triageMap} />
             )}
 
+            {editMode && sourceInvoice && !invoiceProblem && (
+                <p className="text-sm text-tomo-success" role="status">
+                    {sourceInvoice.items.length} amounts match the source and total {formatDisplayMoney(sourceInvoice.paid, "USD")}.
+                    Check the dates, descriptions and categories before saving.
+                </p>
+            )}
+
             {!editMode ? (
                 <Field
                     label="Document date"
@@ -675,7 +773,7 @@ function FieldsView({
                     value={data?.doc_date || ""}
                     error={validationErrors["doc_date"]}
                     onChange={(value) => onUpdateDocDate?.(value)}
-                    focusOnMount={editTargetPath === "doc_date"}
+                    focusOnMount={editTargetPath === "doc_date" || editTargetPath === "checks.date_consistency"}
                 />
             )}
 
@@ -721,19 +819,32 @@ function FieldsView({
                 />
             )}
 
-            <Field
-                label="Paid"
-                value={
-                    data?.totals?.paid != null
-                        ? formatDisplayMoney(
-                              data.totals.paid,
-                              data?.totals?.currency
-                          )
-                        : null
-                }
-                triage={isLegacyReview ? null : triageMap["totals.paid"]}
-                isVerified={isVerified}
-            />
+            {!editMode ? (
+                <Field
+                    label="Paid"
+                    value={
+                        data?.totals?.paid != null
+                            ? formatDisplayMoney(
+                                  data.totals.paid,
+                                  data?.totals?.currency
+                              )
+                            : null
+                    }
+                    triage={isLegacyReview ? null : triageMap["totals.paid"]}
+                    isVerified={isVerified}
+                />
+            ) : (
+                <FieldEdit
+                    label={`Paid total${data?.totals?.currency ? " (" + data.totals.currency + ")" : ""}`}
+                    value={data?.totals?.paid ?? ""}
+                    inputMode="decimal"
+                    error={validationErrors["totals.paid"]}
+                    placeholder="Leave blank if not shown"
+                    onChange={onUpdatePaid}
+                    focusOnMount={editTargetPath === "totals.paid" ||
+                        (editTargetPath === "checks.invoice_arithmetic" && !sourceInvoice)}
+                />
+            )}
 
             <WeightMeasurementBlock
                 measurement={data?.weight_measurement || null}
@@ -756,12 +867,24 @@ function FieldsView({
                 onRemove={onRemoveVaccineEvidence}
             />
 
-            <Field
-                label="Summary"
-                value={data?.summary}
-                triage={isLegacyReview ? null : triageMap["summary"]}
-                isVerified={isVerified}
-            />
+            {!editMode ? (
+                <Field
+                    label="Summary"
+                    value={data?.summary}
+                    triage={isLegacyReview ? null : triageMap["summary"]}
+                    isVerified={isVerified}
+                />
+            ) : (
+                <FieldEdit
+                    label="Visit summary"
+                    multiline
+                    value={data?.summary ?? ""}
+                    error={validationErrors.summary}
+                    placeholder="Leave blank if the source has no summary"
+                    onChange={onUpdateSummary}
+                    focusOnMount={editTargetPath === "summary"}
+                />
+            )}
 
             <EventsBlock
                 editMode={editMode}
@@ -875,6 +998,7 @@ function NotCapturedSection({ triageMap }) {
 // ─────────────────────────────────────────────
 
 function FlaggedFieldsSection({
+    invoiceProblem,
     triageMap,
     acceptedPaths,
     onAcceptField,
@@ -885,13 +1009,14 @@ function FlaggedFieldsSection({
         .filter(isAttentionField)
         .filter((field) => field.group !== "vaccine_evidence")
 
+    if (invoiceProblem && flagged.every(f => f.path === "checks.invoice_arithmetic")) return null
     if (flagged.length === 0) {
         return (
             <div className="p-3 rounded-lg border border-[color:var(--tomo-success-border)] bg-[var(--tomo-success-bg)]">
                 <p className="text-sm text-tomo-success">
                     {isVerified
                         ? "No fields were escalated during review."
-                        : "No items need attention. Review the confirmed summary, then verify and add this document to the care record when you are ready."}
+                        : "Compare the reviewed fields with your document. When you’re ready, choose Verify and add to care record."}
                 </p>
             </div>
         )
@@ -904,13 +1029,14 @@ function FlaggedFieldsSection({
                     ? `Accepted review flags · ${flagged.length} field${
                           flagged.length > 1 ? "s" : ""
                       }`
-                    : `Needs your review · ${flagged.length} field${
-                          flagged.length > 1 ? "s" : ""
-                      }`}
+                    : flagged.every((field) => acceptedPaths.has(field.path))
+                      ? "Review complete · verify when ready"
+                      : "Choose Keep as shown or select a field to edit"}
             </p>
 
             <div className="space-y-2">
                 {flagged.map((f) => {
+                    if (invoiceProblem && f.path === "checks.invoice_arithmetic") return null
                     const accepted = isVerified || acceptedPaths.has(f.path)
 
                     const cardClass = accepted
@@ -1116,8 +1242,11 @@ function FieldEdit({
     placeholder,
     error,
     type = "text",
+    inputMode,
+    multiline = false,
     focusOnMount = false,
 }) {
+    const Control = multiline ? "textarea" : "input"
     const inputRef = useRef(null)
     const inputId = useId()
 
@@ -1131,10 +1260,11 @@ function FieldEdit({
         <div>
             <label htmlFor={inputId} className="text-xs text-tomo-text">{label}</label>
 
-            <input
+            <Control
                 id={inputId}
                 ref={inputRef}
-                type={type}
+                inputMode={inputMode}
+                {...(multiline ? { rows: 4 } : { type })}
                 className="mt-1 w-full rounded-lg border border-tomo-border bg-transparent px-3 py-2 text-sm text-tomo-text-h outline-none focus:border-tomo-accent"
                 value={value}
                 placeholder={placeholder}

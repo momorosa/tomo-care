@@ -1,4 +1,5 @@
 import crypto from "node:crypto"
+import { invoiceIssue, recoverInvoice } from "../../shared/invoiceRecovery.js"
 import {
     getVaccineAssertion,
     summarizeVaccineEvidence,
@@ -13,6 +14,7 @@ export const REVIEW_OUTCOMES = Object.freeze({
     CHANGED: "changed_from_pattern",
     CONFLICT: "conflict_or_uncertainty",
     NOT_CAPTURED: "not_captured",
+    ABSENT: "optional_absent",
     MANUAL: "manual_review",
 })
 
@@ -177,7 +179,12 @@ function normalizeText(value) {
         .replace(/\s+/g, " ")
 }
 
+function isBlank(value) {
+    return value == null || (typeof value === "string" && !value.trim())
+}
+
 function normalizeMoney(value) {
+    if (isBlank(value)) return null
     const number = Number(value)
     return Number.isFinite(number) ? Math.round(number * 100) / 100 : null
 }
@@ -290,7 +297,18 @@ function buildDateAssessment(extracted, sourceReview) {
     })
 }
 
-function buildArithmeticAssessment(extracted) {
+function buildArithmeticAssessment(extracted, sourceReview, rawText, document) {
+    const source = recoverInvoice(rawText)
+    const issue = invoiceIssue(source, extracted)
+    if (issue) {
+        return fieldAssessment({
+            path: "checks.invoice_arithmetic",
+            value: { source_paid_total: source.paid, source_item_count: source.items.length },
+            outcome: REVIEW_OUTCOMES.CONFLICT,
+            reason: issue,
+            group: "costs",
+        })
+    }
     const items = Array.isArray(extracted.cost_items)
         ? extracted.cost_items
         : []
@@ -299,7 +317,15 @@ function buildArithmeticAssessment(extracted) {
         typeof extracted.totals === "object" &&
         "paid" in extracted.totals
 
-    if (!items.length && !hasPaidTotal) return null
+    const receipt = ["receipt", "invoice"].includes(
+        normalizeText(extracted.doc_type || document?.doc_type)
+    )
+    if (!items.length && !hasPaidTotal && !receipt) return null
+
+    const paidSource = sourceEntry(sourceReview, "totals.paid")
+    const paidAbsent = isBlank(extracted.totals?.paid) && paidSource?.state === "not_present"
+    // A non-itemized document can have an empty totals object from extraction.
+    if (!items.length && paidAbsent && !receipt) return null
 
     const amounts = items.map((item) => normalizeMoney(item?.amount))
 
@@ -308,7 +334,9 @@ function buildArithmeticAssessment(extracted) {
             path: "checks.invoice_arithmetic",
             value: null,
             outcome: REVIEW_OUTCOMES.CONFLICT,
-            reason: "Tomo could not calculate a reliable line-item total. Please review the amounts.",
+            reason: items.length
+                ? "Check the amount on each cost item before verifying."
+                : "No cost items were captured. Compare the invoice and add each charge and credit separately. Enter the paid total only in Paid total.",
             group: "costs",
         })
     }
@@ -317,6 +345,16 @@ function buildArithmeticAssessment(extracted) {
         amounts.reduce((sum, amount) => sum + amount, 0)
     )
     const paid = normalizeMoney(extracted.totals?.paid)
+
+    if (hasPaidTotal && !paidAbsent && sourceNeedsReview(sourceReview, "totals.paid")) {
+        return fieldAssessment({
+            path: "checks.invoice_arithmetic",
+            value: { calculated_line_total: calculated, source_paid_total: paid },
+            outcome: REVIEW_OUTCOMES.CONFLICT,
+            reason: paidSource?.reason || "Compare the paid total with the original document.",
+            group: "costs",
+        })
+    }
 
     if (paid == null) {
         return fieldAssessment({
@@ -810,6 +848,24 @@ function fallbackAdministrativeAssessments(extracted, sourceReview, usedPaths) {
                 !field.path.startsWith("cost_items[")
         )
         .map((field) => {
+            // Require an explicit comparison. A blank extraction alone proves nothing.
+            if (
+                (field.path === "summary" || field.path === "totals.paid") &&
+                isBlank(field.value) &&
+                sourceEntry(sourceReview, field.path)?.state === "not_present"
+            ) {
+                return fieldAssessment({
+                    path: field.path,
+                    value: null,
+                    outcome: REVIEW_OUTCOMES.ABSENT,
+                    reason: field.path === "summary"
+                        ? "The source has no visit summary. You can leave it blank."
+                        : "The source has no paid total or line items.",
+                    group: "optional",
+                    blocksApproval: false,
+                })
+            }
+
             if (sourceNeedsReview(sourceReview, field.path)) {
                 return fieldAssessment({
                     path: field.path,
@@ -871,7 +927,7 @@ export function buildVerificationAssessment({
     } else {
         fields = []
         const date = buildDateAssessment(extracted, sourceReview)
-        const arithmetic = buildArithmeticAssessment(extracted)
+        const arithmetic = buildArithmeticAssessment(extracted, sourceReview, rawText, document)
         const weight = buildWeightAssessment(extracted, boundedHistory, sourceReview)
         const vaccineEvidence = buildVaccineEvidenceAssessments(
             extracted,
@@ -982,7 +1038,12 @@ export function validateVerificationApproval({
     extracted,
     candidateFingerprint,
     acceptedPaths = [],
+    rawText,
 } = {}) {
+    // Recheck the saved source even for assessments cached before invoice recovery.
+    const issue = invoiceIssue(recoverInvoice(rawText), extracted)
+    if (issue) return { ok: false, reason: "invoice_items_required", error: issue }
+
     const currentFingerprint = getCandidateFingerprint(extracted)
 
     if ((extracted?.vaccine_evidence || []).length > 1) {

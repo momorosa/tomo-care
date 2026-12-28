@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react"
 import * as api from "../api.js"
+import { updateVerificationStatus } from "../reminderCompletion.js"
 import { formatDisplayDate } from "../utils.js"
 import {
     buildLibrelaRepairPreviewMessage,
@@ -70,13 +71,9 @@ export function usePostVerifyActions({
     const actionInFlight = Boolean(postVerifyActionLoading)
 
     function setActionStatus(actionKey, nextStatus) {
-        setPostVerifyActionStatus((current) => ({
-            ...current,
-            [actionKey]: {
-                ...current[actionKey],
-                ...nextStatus,
-            },
-        }))
+        setPostVerifyActionStatus((current) =>
+            updateVerificationStatus(current, actionKey, nextStatus)
+        )
     }
 
     function openPostVerifyActions() {

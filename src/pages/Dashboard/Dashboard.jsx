@@ -85,10 +85,17 @@ export default function Dashboard() {
             ? location.state.assistantPrompt
             : ""
     )
+    const [focusedReminderId, setFocusedReminderId] = useState(() => {
+        const id = location.state?.savedReminderId
+        return typeof id === "string" && id.trim() ? id : null
+    })
     const [homeLayout, dispatchHomeLayout] = useReducer(
         reduceConversationalHome,
         undefined,
-        () => createConversationalHomeState({ compact: window.matchMedia("(max-width: 1199px)").matches })
+        () => createConversationalHomeState({
+            compact: window.matchMedia("(max-width: 1199px)").matches,
+            reminderId: focusedReminderId,
+        })
     )
 
     const [pendingReviewDocs, setPendingReviewDocs] = useState([])
@@ -110,16 +117,15 @@ export default function Dashboard() {
     const [error, setError] = useState(null)
     const [remindersError, setRemindersError] = useState("")
 
-    const [loadingReminders, setLoadingReminders] = useState(false)
+    const [loadingReminders, setLoadingReminders] = useState(true)
     const [refreshingReminders, setRefreshingReminders] = useState(false)
     const [calendarSyncByReminder, setCalendarSyncByReminder] = useState({})
-    const [focusedReminderId, setFocusedReminderId] = useState(null)
 
     useEffect(() => {
-        if (!location.state?.assistantPrompt) return
-
+        if (!location.state?.assistantPrompt && !location.state?.savedReminderId) return
+        // Consume navigation once. Refreshing Home should open the usual profile.
         navigate(location.pathname, { replace: true, state: null })
-    }, [location.pathname, location.state?.assistantPrompt, navigate])
+    }, [location.pathname, location.state?.assistantPrompt, location.state?.savedReminderId, navigate])
 
     const loadPendingReviewDocs = useCallback(async () => {
         setReviewLoadState("loading")
@@ -1009,9 +1015,10 @@ export default function Dashboard() {
                     collapsed={homeLayout.navigationCollapsed}
                     reminderCount={reminders.length}
                     reviewCount={reviewDocuments.length}
-                    onSelect={(section) =>
+                    onSelect={(section) => {
+                        setFocusedReminderId(null)
                         dispatchHomeLayout({ type: "select_section", section })
-                    }
+                    }}
                     onCollapse={() =>
                         dispatchHomeLayout({ type: "collapse_navigation" })
                     }
@@ -1041,9 +1048,10 @@ export default function Dashboard() {
                         checkingInbox={checkingInbox}
                         calendarSyncByReminder={calendarSyncByReminder}
                         focusedReminderId={focusedReminderId}
-                        onClose={() =>
+                        onClose={() => {
+                            setFocusedReminderId(null)
                             dispatchHomeLayout({ type: "close_drawer" })
-                        }
+                        }}
                         onCheckInbox={checkInbox}
                         onRefreshReminders={() =>
                             loadReminders({ silent: true })
