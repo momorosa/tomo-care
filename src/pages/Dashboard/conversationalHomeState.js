@@ -10,7 +10,10 @@ export const CONVERSATION_MODES = Object.freeze({
     CHAT: "chat",
 })
 
-export function createConversationalHomeState({ compact = false } = {}) {
+export function createConversationalHomeState({ compact = false, reminderId = null } = {}) {
+    if (typeof reminderId === "string" && reminderId.trim()) {
+        return { activeSection: HOME_SECTIONS.REMINDERS, navigationCollapsed: false, drawerOpen: true }
+    }
     return {
         activeSection: HOME_SECTIONS.PROFILE,
         navigationCollapsed: false,

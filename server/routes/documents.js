@@ -1,3 +1,5 @@
+import { invoiceRepairCard, mountInvoiceRepair } from "../documents/verifiedInvoiceRepair.js"
+import { getServerRuntimeContext } from "../config/runtimeContext.js"
 import express from "express"
 import { sbAdmin } from "../supabase.js"
 import {
@@ -13,6 +15,8 @@ import {
 } from "../verification/verificationIntelligence.js"
 
 const router = express.Router()
+const repairRuntime = getServerRuntimeContext()
+mountInvoiceRepair(router, sbAdmin, repairRuntime)
 
 // Shared by /approve and /text-extracted: pick the first value that looks like
 // a valid YYYY-MM-DD date, falling back through the given candidates.
@@ -98,6 +102,7 @@ router.get("/documents/:docId", async (req, res) => {
 
     const materializedEvents = events.data || []
     const actionRecommendations = {
+        invoiceRepair: invoiceRepairCard(doc, costItems.count, materializedEvents, repairRuntime),
         librelaReminder: buildLibrelaReminderRecommendation({
             document: doc,
             materializedEvents,

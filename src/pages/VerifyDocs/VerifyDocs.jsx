@@ -454,6 +454,7 @@ export default function VerifyDocs() {
                     />
 
                     <WorkingPanel
+                        repairDocument={runtime.mode === "real" && detail?.id === selectedId && selectedId === docId ? detail : null}
                         tab={tab}
                         setTab={setTab}
                         extracted={extracted}

@@ -1,3 +1,4 @@
+import VerifiedInvoiceRepair from "./VerifiedInvoiceRepair.jsx"
 import { useEffect, useId, useMemo, useRef } from "react"
 import { formatDisplayDate } from "../../lib/displayDate.js"
 import { formatDisplayMoney } from "./formatDisplayMoney.js"
@@ -227,6 +228,7 @@ export default function WorkingPanel({
     sourceInvoice = null,
     invoiceProblem = null,
     onRecoverInvoice = null,
+    repairDocument = null,
     onUpdateSummary = null,
     onUpdatePaid = null,
     onUpdateDocDate = null,
@@ -469,7 +471,9 @@ export default function WorkingPanel({
                                 <p className="text-[11px] text-tomo-text">
                                     {isLegacyReview
                                         ? "Verified record · historical review used legacy rules"
-                                        : "Verified record · read-only audit view"}
+                                        : repairDocument?.action_recommendations?.invoiceRepair
+                                          ? "Verified record · original review preserved"
+                                          : "Verified record · read-only audit view"}
                                 </p>
                             </div>
                         ) : !editMode ? (
@@ -551,6 +555,14 @@ export default function WorkingPanel({
                 className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4"
                 onWheel={stopWheelIfScrollable}
             >
+                {tab === "fields" && isVerified && repairDocument?.action_recommendations?.invoiceRepair && (
+                    <VerifiedInvoiceRepair
+                        key={repairDocument.id}
+                        docId={repairDocument.id}
+                        card={repairDocument.action_recommendations.invoiceRepair}
+                        extracted={data}
+                    />
+                )}
                 {tab === "fields" && (
                     <FieldsView
                         data={data}
