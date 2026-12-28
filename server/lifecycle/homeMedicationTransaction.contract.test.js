@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import test from "node:test"
 
 const MIGRATION_URL = new URL(
-    "../../supabase/migrations/202607200001_execute_home_medication_action.sql",
+    "../../supabase/migrations/202612280002_allow_retrospective_home_medication.sql",
     import.meta.url
 )
 const SQL = readFileSync(MIGRATION_URL, "utf8")
@@ -52,4 +52,14 @@ test("keeps the trusted write boundary server-only", () => {
         SQL,
         /grant execute on function public\.execute_mark_home_medication_given\(uuid, text, date\)[\s\S]*?to service_role;/
     )
+})
+
+test("validates the approved schedule without requiring the reminder to be in the future", () => {
+    assert.match(SQL, /v_administered_date > p_care_date/)
+    assert.match(SQL, /v_administered_date <= v_previous_administered_date/)
+    assert.match(SQL, /v_next_reminder_date <> v_next_target_admin_date - v_reminder_days_before/)
+    assert.match(SQL, /v_next_reminder_date < v_administered_date/)
+    assert.doesNotMatch(SQL, /v_next_reminder_date\s*<\s*p_care_date/)
+    assert.match(SQL, /when v_next_target_admin_date < p_care_date then 'overdue'\s+when v_next_reminder_date <= p_care_date then 'due_now'\s+else 'upcoming'/)
+    assert.match(SQL, /event_type = 'medication_administration'[\s\S]*?status = 'verified'[\s\S]*?event_date > v_previous_administered_date/)
 })

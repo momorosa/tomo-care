@@ -23,7 +23,7 @@ export function getCompactReminderPresentation(
         dateLabel: primaryDate
             ? `Due ${formatDisplayDate(primaryDate)}`
             : "Date not set",
-        statusLabel: getStatusLabel(reminder.timing_state),
+        statusLabel: getStatusLabel(reminder.timing_state, details.reminder_type),
         badgeClass: getStatusClass(reminder.timing_state),
         calendarUrl:
             reminder.google_calendar_url || GOOGLE_CALENDAR_HOME_URL,
@@ -120,9 +120,11 @@ function getIcon(kind) {
     }[kind]
 }
 
-function getStatusLabel(timingState) {
+function getStatusLabel(timingState, reminderType) {
     if (timingState === "overdue") return "Overdue"
-    if (timingState === "due_now") return "Due"
+    if (timingState === "due_now") {
+        return reminderType === "home_medication" ? "Due now" : "Due"
+    }
     return "Upcoming"
 }
 

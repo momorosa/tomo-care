@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
+import { buildMarkHomeMedicationGivenProposal } from "../actions/homeMedicationGiven.js"
+import { resolveReminderTimingState } from "../reminders/reminderTiming.js"
 import { approveCareAction } from "../actions/approveCareAction.js"
 import {
     ActionExecutionError,
@@ -315,10 +317,13 @@ function createRepository(state, rule) {
                 source_action_id: action.id,
                 created_from: "mark_home_medication_given",
                 calendar_sync_status: "not_synced",
-                timing_state:
-                    payload.next_reminder_date <= careDate
-                        ? "due_now"
-                        : "upcoming",
+                timing_state: resolveReminderTimingState({
+                    event_date: payload.next_reminder_date,
+                    details_json: {
+                        ...nextDetails,
+                        target_admin_date: payload.next_target_admin_date,
+                    },
+                }, { currentCareDate: careDate }),
             })
 
             let nextReminder = nextCandidates[0]
@@ -728,4 +733,44 @@ for (const rule of HOME_MEDICATION_RULES) {
             librelaBefore
         )
     })
+}
+
+for (const fixture of HOME_MEDICATION_RULES) {
+    for (const [delay, label] of [[0, "Due now"], [1, "Overdue"]]) {
+        test(`late ${fixture.careItem} dashboard confirmation keeps the original dates and shows ${label}`, async () => {
+            const now = new Date(fixture.nextTargetAdminDate + "T18:00:00Z")
+            now.setUTCDate(now.getUTCDate() + delay)
+            const careDate = now.toISOString().slice(0, 10)
+            const rule = { ...fixture, overdueCareDate: careDate, overdueNow: now.toISOString() }
+            const state = createState(rule)
+            state.careDate = careDate
+            const repository = createRepository(state, rule)
+            const proposal = buildMarkHomeMedicationGivenProposal({
+                petId: HOME_MEDICATION_PET_ID,
+                reminder: state.events[0],
+                administeredDate: rule.administeredDate,
+                requestSource: "dashboard",
+                requestedBy: "owner",
+                currentCareDate: careDate,
+            })
+            const action = await repository.insertProposedAction(proposal)
+            const request = { repository, actionId: action.id, currentCareDate: careDate }
+            await approveCareAction({ ...request, approvedBy: "owner", approvedAt: rule.overdueNow })
+            const saved = await executeCareAction(request)
+            assert.equal(saved.result.administration_date, rule.administeredDate)
+            assert.equal(saved.result.next_due_date, rule.nextDueDate)
+            assert.equal(saved.result.next_target_admin_date, rule.nextTargetAdminDate)
+            assert.equal(saved.result.next_reminder_date, rule.nextReminderDate)
+            const next = state.events.find((row) => row.id === saved.result.next_reminder_id)
+            const card = getCompactReminderPresentation({
+                ...next,
+                timing_state: resolveReminderTimingState(next, { currentCareDate: careDate }),
+            })
+            assert.equal(card.statusLabel, label)
+            const snapshot = trustedSnapshot(state)
+            assert.equal((await executeCareAction(request)).disposition, "existing")
+            assert.deepEqual(trustedSnapshot(state), snapshot)
+            assert.equal(state.transactionCalls, 1)
+        })
+    }
 }
