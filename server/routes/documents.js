@@ -227,7 +227,7 @@ router.post("/documents/:docId/approve", async (req, res) => {
         // 1) Load doc + extracted JSON
         const { data: doc, error } = await sbAdmin
             .from("documents")
-            .select("id, pet_id, doc_type, doc_date, source_org, title, status, text_extracted, triage_result, updated_at")
+            .select("id, pet_id, doc_type, doc_date, source_org, title, status, raw_text, text_extracted, triage_result, updated_at")
             .eq("id", docId)
             .single()
 
@@ -248,6 +248,7 @@ router.post("/documents/:docId/approve", async (req, res) => {
 
         const approval = validateVerificationApproval({
             assessment: doc.triage_result,
+            rawText: doc.raw_text,
             extracted,
             candidateFingerprint,
             acceptedPaths,

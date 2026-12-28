@@ -16,6 +16,7 @@ test("document approval enforces assessment fingerprint and accepted blockers", 
     const source = await readFile(documentsRouteUrl, "utf8")
 
     assert.match(source, /validateVerificationApproval/)
+    assert.match(source, /rawText: doc\.raw_text/)
     assert.match(source, /candidateFingerprint/)
     assert.match(source, /acceptedPaths/)
     assert.match(source, /triage_result:\s*buildStaleAssessment/)
@@ -30,8 +31,9 @@ test("dirty save reruns review and requires a separate explicit verification", a
         readFile(workingPanelUrl, "utf8"),
     ])
 
+    const normalizationIndex = page.indexOf("const corrected = prepareCorrection(draft.draftExtracted")
     const patchIndex = page.indexOf(
-        "await api.patchExtracted(selectedId, draft.draftExtracted)"
+        "await api.patchExtracted(selectedId, corrected)"
     )
     const forcedReviewIndex = page.indexOf(
         "await triage.runTriage(selectedId, {\n                force: true,"
@@ -44,7 +46,9 @@ test("dirty save reruns review and requires a separate explicit verification", a
     assert.ok(correctionStart >= 0 && correctionEnd > correctionStart)
     const correctionHandler = page.slice(correctionStart, correctionEnd)
 
-    assert.ok(patchIndex >= 0)
+    assert.ok(normalizationIndex > correctionStart && patchIndex > normalizationIndex)
+    assert.match(page, /const canApprove =[\s\S]*?!draft\.editMode &&/)
+    assert.match(page, /if \(!canApprove \|\| approving\) return/)
     assert.ok(forcedReviewIndex > patchIndex)
     assert.ok(preservationIndex > forcedReviewIndex)
     assert.doesNotMatch(correctionHandler, /approveDoc\(|approveDocument\(/)
